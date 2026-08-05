@@ -7,10 +7,11 @@ from app.models.base import Base, utcnow
 
 
 class ArticleStatus:
-    """Pipeline stages. Week 2 adds ENRICHED."""
+    """Pipeline stages."""
 
-    PENDING = "pending"
-    FETCHED = "fetched"
+    PENDING = "pending"  # ingested, awaiting content extraction
+    FETCHED = "fetched"  # content extracted, awaiting enrichment
+    ENRICHED = "enriched"  # LLM enrichment complete
     FAILED = "failed"
 
 

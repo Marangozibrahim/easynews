@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     article_max_retries: int = 3
     article_retry_backoff_max: int = 600
 
+    # LLM enrichment
+    anthropic_api_key: str | None = None
+    enrich_model: str = "claude-haiku-4-5"
+    enrich_max_chars: int = 8000  # caps input tokens per article
+    enrich_batch_size: int = 50  # per beat sweep
+    daily_budget_usd: float = 1.0  # circuit breaker on LLM spend
+
 
 @lru_cache
 def get_settings() -> Settings:

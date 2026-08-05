@@ -1,6 +1,5 @@
 import logging
 
-from celery import Task
 from sqlalchemy import select
 
 from app.config import get_settings
@@ -13,25 +12,12 @@ from app.ingest.service import (
     record_poll_failure,
     record_poll_success,
 )
-from app.models import Article, ArticleStatus, DeadLetter, Feed
+from app.models import Article, ArticleStatus, Feed
+from app.tasks.base import DeadLetterTask
 from app.tasks.celery_app import celery
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
-
-
-class DeadLetterTask(Task):
-    """Base task: after retries are exhausted, record the failure in the DLQ."""
-
-    def on_failure(self, exc, task_id, args, kwargs, einfo):
-        with session_scope() as session:
-            session.add(
-                DeadLetter(
-                    task_name=self.name,
-                    payload={"args": list(args), "kwargs": kwargs},
-                    error=f"{type(exc).__name__}: {exc}",
-                )
-            )
 
 
 @celery.task
@@ -107,4 +93,8 @@ def process_article(self, article_id: int) -> dict:
         article.status = ArticleStatus.FETCHED
         session.add(article)
 
+    # Imported here to avoid a circular import (enrich_tasks uses DeadLetterTask).
+    from app.tasks.enrich_tasks import enrich_article
+
+    enrich_article.delay(article_id)
     return {"article_id": article_id, "status": ArticleStatus.FETCHED}
