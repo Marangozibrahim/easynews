@@ -1,11 +1,14 @@
 # easynews
 
 Event-driven news pipeline: ingests articles from RSS/Atom feeds around the clock,
-deduplicates them, extracts full text, and (soon) enriches every article with an LLM —
-classification, summarization, entity extraction — served through a search API and dashboard.
+deduplicates them, extracts full text, and enriches every article with an LLM —
+classification, summarization, entity extraction, sentiment — served through a query
+API with cost and cache observability built in.
 
-> **Status: week 1 of 3.** Ingestion pipeline live: scheduled polling, dedup gate,
-> full-text extraction, retry + dead-letter queue. LLM enrichment and query API next.
+> **Status: phase 2 of 3.** Ingestion + LLM enrichment live: scheduled polling, dedup
+> gate, full-text extraction, Claude Haiku enrichment with structured outputs, content-hash
+> LLM cache, daily budget circuit breaker, query/trends/metrics API, retry + dead-letter
+> queue. Next: pgvector semantic search + React dashboard.
 
 ## Architecture
 
@@ -22,14 +25,16 @@ Celery Beat ── poll_all_feeds ──► poll_feed (per feed, failures isolat
       │                          process_article ── full-text extraction (trafilatura)
       │                                │  retries w/ exponential backoff
       │                                ▼
-      │                    ┌── Postgres (articles, feeds, dead_letters)
+      │                          enrich_article ── Claude Haiku, structured outputs
+      │                                │  content-hash cache · daily budget breaker
+      │                                ▼
+      │                    ┌── Postgres (articles, enrichments, feeds, dead_letters)
       │                    │
       ▼                    ▼
-   Redis (broker)     FastAPI ── /health, /feeds/health, /stats
+   Redis (broker)     FastAPI ── /articles · /trends · /metrics · /feeds/health · /dlq
 ```
 
-Coming: LLM enrichment (Claude Haiku, structured output), pgvector semantic search,
-React dashboard.
+Coming: pgvector semantic search, React dashboard.
 
 ## Run it
 
@@ -83,6 +88,25 @@ when I'd revisit.
 
 7. **pgvector image from day 1, extension used in week 3.** Avoids an image swap +
    dump/restore on a live database later; costs nothing now.
+
+8. **Claude Haiku + structured outputs over a bigger model + manual JSON retries.**
+   Classification/summarization/NER are bounded tasks; the structured-outputs API
+   constrains generation to the Pydantic schema, so schema-invalid responses are the
+   rare case (one in-client retry) instead of the design center. ~10x cheaper than a
+   frontier model. *Revisit:* if quality spot-checks against a larger model show gaps.
+
+9. **The enrichment table IS the LLM cache.** Enrichments are keyed by content hash,
+   not article id — the same story arriving via two feeds costs one LLM call, and the
+   cache hit rate is a first-class `/metrics` number. *Cost:* exact-hash misses
+   near-duplicates; semantic dedup via embeddings is the week-3 upgrade path.
+
+10. **Daily budget circuit breaker parks work instead of failing it.** When today's
+    LLM spend hits the cap, articles stay at `fetched` and a periodic sweep re-enqueues
+    them after the UTC day rolls over. Spend can never run away; nothing is lost.
+
+11. **Enrichment is optional at runtime.** No API key → pipeline still ingests and
+    extracts; articles queue up at `fetched` until a key appears. Local dev and demos
+    don't require spending money.
 
 ## Repo layout
 

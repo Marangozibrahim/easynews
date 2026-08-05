@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.models import Base, Feed
 
@@ -14,7 +15,13 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def session() -> Iterator[Session]:
     # In-memory SQLite: models stay portable on purpose so unit tests need no
     # running Postgres. Anything Postgres-specific gets an integration test.
-    engine = create_engine("sqlite://")
+    # StaticPool + check_same_thread=False: FastAPI's TestClient runs the app
+    # in another thread but must see the same in-memory database.
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     with factory() as s:
