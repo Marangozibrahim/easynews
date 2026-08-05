@@ -1,14 +1,15 @@
 # easynews
 
 Event-driven news pipeline: ingests articles from RSS/Atom feeds around the clock,
-deduplicates them, extracts full text, and enriches every article with an LLM —
-classification, summarization, entity extraction, sentiment — served through a query
-API with cost and cache observability built in.
+deduplicates them, extracts full text, enriches every article with an LLM —
+classification, bilingual summarization, entity extraction, sentiment — and serves it
+all through a semantic-search API and React dashboard, with cost and cache
+observability built in.
 
-> **Status: phase 2 of 3.** Ingestion + LLM enrichment live: scheduled polling, dedup
-> gate, full-text extraction, Claude Haiku enrichment with structured outputs, content-hash
-> LLM cache, daily budget circuit breaker, query/trends/metrics API, retry + dead-letter
-> queue. Next: pgvector semantic search + React dashboard.
+> **Status: feature-complete.** Scheduled polling → dedup gate → full-text extraction →
+> Claude Haiku enrichment (structured outputs, content-hash LLM cache, daily budget
+> circuit breaker) → Voyage embeddings → pgvector semantic search (HNSW), all with
+> retries + a dead-letter queue, served by a FastAPI query layer and a React dashboard.
 
 ## Architecture
 
@@ -28,24 +29,40 @@ Celery Beat ── poll_all_feeds ──► poll_feed (per feed, failures isolat
       │                          enrich_article ── Claude Haiku, structured outputs
       │                                │  content-hash cache · daily budget breaker
       │                                ▼
-      │                    ┌── Postgres (articles, enrichments, feeds, dead_letters)
-      │                    │
+      │                          embed_pending ── Voyage voyage-3.5-lite, batched
+      │                                │
+      │                                ▼
+      │                    ┌── Postgres + pgvector (articles, enrichments,
+      │                    │        embeddings·HNSW, feeds, dead_letters)
       ▼                    ▼
-   Redis (broker)     FastAPI ── /articles · /trends · /metrics · /feeds/health · /dlq
+   Redis (broker)     FastAPI ── /articles · /search · /trends · /metrics · /dlq
+                           │
+                           ▼
+                      React dashboard (Feed · Search · Trends · Ops)
 ```
-
-Coming: pgvector semantic search, React dashboard.
 
 ## Run it
 
 ```bash
-cp .env.example .env
+cp .env.example .env        # add EASYNEWS_ANTHROPIC_API_KEY + EASYNEWS_VOYAGE_API_KEY
 docker compose up -d --build
 docker compose exec api python -m app.seeds   # load the starter feed set
-curl localhost:8000/feeds/health
+curl localhost:8000/metrics
 ```
 
-Local dev (host Python against dockerized Postgres/Redis):
+Both API keys are optional: without them the pipeline still ingests and extracts —
+enrichment and search activate when the keys appear.
+
+Dashboard:
+
+```bash
+cd frontend
+npm install
+npm run dev        # dev server against http://localhost:8000
+npm run build      # production build (set VITE_API_URL for a remote API)
+```
+
+Local backend dev (host Python against dockerized Postgres/Redis):
 
 ```bash
 docker compose up -d db redis
@@ -55,6 +72,14 @@ alembic upgrade head
 python -m app.seeds
 pytest
 ```
+
+## Deploy
+
+- **Backend:** any Docker host (built for a single small EC2 instance) — clone,
+  `.env` with real credentials, `docker compose up -d`, seed once.
+- **Dashboard:** static Vite build — Vercel/Netlify/anything. Set `VITE_API_URL`
+  to the public API URL at build time; the API's `EASYNEWS_CORS_ORIGINS` accepts a
+  JSON list to lock origins down.
 
 ## Design decisions & trade-offs
 
@@ -106,7 +131,32 @@ when I'd revisit.
 
 11. **Enrichment is optional at runtime.** No API key → pipeline still ingests and
     extracts; articles queue up at `fetched` until a key appears. Local dev and demos
-    don't require spending money.
+    don't require spending money. The same pattern applies to embeddings.
+
+12. **pgvector over a dedicated vector DB.** The corpus is tens of thousands of
+    vectors — comfortably inside pgvector's range. One database means one backup story
+    and free joins between vectors, enrichments and articles. *Revisit:* >1M vectors
+    or degraded p95 search latency.
+
+13. **HNSW over IVFFlat.** IVFFlat needs a training step on existing data — wrong fit
+    for a table that starts empty and grows forever. HNSW builds incrementally and
+    holds recall as rows accumulate. *Cost:* slower writes, more memory; irrelevant at
+    this write rate.
+
+14. **Batched embedding sweep, no per-article task.** Embeddings ride a 10-minute beat
+    sweep that sends up to 64 texts per Voyage call — ~64x fewer API calls than
+    per-article tasks, and nobody notices search lagging ingestion by minutes.
+    *Cost:* not real-time; acceptable for news search.
+
+15. **Embed title + LLM summary, not full article bodies.** The summary is already the
+    semantic gist, compact and consistently bilingual — bodies would cost more tokens
+    and embed noisier. *Cost:* nuance below the summary's level of detail isn't
+    searchable. *Revisit:* chunked body embeddings if recall disappoints.
+
+16. **Plain CSS + zero UI/chart libraries on the dashboard.** Four thin pages don't
+    justify a component library; the bar charts are divs with widths. Keeps the bundle
+    at ~76KB gzipped and the build trivial. *Revisit:* real charting needs (time
+    series) → a chart lib earns its place.
 
 ## Repo layout
 
@@ -114,10 +164,12 @@ when I'd revisit.
 backend/
   app/
     ingest/     fetching, parsing, dedup, extraction (pure logic, no Celery)
+    enrich/     Claude enrichment + Voyage embeddings clients, schemas
+    search/     embedding pipeline + pgvector semantic search
     tasks/      Celery app + thin task wrappers
-    api/        FastAPI surface
+    api/        FastAPI routers (articles, search, trends, ops)
     models/     SQLAlchemy models
-  alembic/      migrations
+  alembic/      migrations (incl. pgvector extension + HNSW index)
   tests/        unit tests + feed fixtures (RSS2, Atom, broken XML)
-frontend/       React dashboard (week 3)
+frontend/       React + Vite dashboard (Feed · Search · Trends · Ops)
 ```

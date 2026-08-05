@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/articlecard.tsx","./src/components/bars.tsx","./src/pages/feedpage.tsx","./src/pages/opspage.tsx","./src/pages/searchpage.tsx","./src/pages/trendspage.tsx"],"version":"5.9.3"}
