@@ -1,0 +1,67 @@
+services:
+  db:
+    # pgvector image from day 1: semantic search lands in week 3 without a
+    # painful image swap + dump/restore on a live database.
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-easynews}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-easynews}
+      POSTGRES_DB: ${POSTGRES_DB:-easynews}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      # host 5433 -> container 5432: avoids clashing with a locally installed Postgres
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-easynews} -d ${POSTGRES_DB:-easynews}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend
+    command: sh -c "alembic upgrade head && uvicorn app.api.main:app --host 0.0.0.0 --port 8000"
+    environment: &app_env
+      EASYNEWS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-easynews}:${POSTGRES_PASSWORD:-easynews}@db:5432/${POSTGRES_DB:-easynews}
+      EASYNEWS_REDIS_URL: redis://redis:6379/0
+      EASYNEWS_POLL_INTERVAL_SECONDS: ${EASYNEWS_POLL_INTERVAL_SECONDS:-900}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: ./backend
+    command: celery -A app.tasks.celery_app worker --loglevel=info --concurrency=4
+    environment: *app_env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  beat:
+    build: ./backend
+    command: celery -A app.tasks.celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
+    environment: *app_env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

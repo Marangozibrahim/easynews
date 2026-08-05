@@ -1,0 +1,23 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="EASYNEWS_", env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://easynews:easynews@localhost:5432/easynews"
+    redis_url: str = "redis://localhost:6379/0"
+
+    poll_interval_seconds: int = 900
+    http_timeout_seconds: float = 20.0
+    user_agent: str = "easynews/0.1 (RSS aggregator; personal project)"
+
+    # process_article retry policy
+    article_max_retries: int = 3
+    article_retry_backoff_max: int = 600
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
