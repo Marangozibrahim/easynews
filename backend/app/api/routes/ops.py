@@ -59,6 +59,13 @@ def metrics(db: Session = Depends(get_db)) -> dict:
         select(func.count()).select_from(DeadLetter).where(~DeadLetter.resolved)
     ).scalar_one()
 
+    # pgvector table only exists on Postgres (unit tests run on SQLite)
+    embeddings_total = 0
+    if db.get_bind().dialect.name == "postgresql":
+        from app.models import Embedding
+
+        embeddings_total = db.execute(select(func.count()).select_from(Embedding)).scalar_one()
+
     return {
         "articles_total": sum(by_status.values()),
         "articles_by_status": by_status,
@@ -72,6 +79,7 @@ def metrics(db: Session = Depends(get_db)) -> dict:
             "cache_hits": cache_hits,
             "cache_hit_rate": round(cache_hit_rate, 4),
         },
+        "embeddings_total": embeddings_total,
         "dlq_unresolved": dlq_unresolved,
     }
 

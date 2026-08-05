@@ -15,6 +15,7 @@ dependencies = [
     "trafilatura>=1.12",
     "pydantic-settings>=2.4",
     "anthropic>=0.116",
+    "pgvector>=0.3",
 ]
 
 [project.optional-dependencies]

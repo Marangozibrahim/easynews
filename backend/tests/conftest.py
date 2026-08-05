@@ -22,7 +22,10 @@ def session() -> Iterator[Session]:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    Base.metadata.create_all(engine)
+    # embeddings uses a pgvector column SQLite can't create; the embedding
+    # path is covered by live smoke tests against real Postgres instead.
+    tables = [t for t in Base.metadata.sorted_tables if t.name != "embeddings"]
+    Base.metadata.create_all(engine, tables=tables)
     factory = sessionmaker(bind=engine)
     with factory() as s:
         yield s

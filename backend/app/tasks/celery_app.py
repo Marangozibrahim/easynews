@@ -7,7 +7,7 @@ settings = get_settings()
 celery = Celery(
     "easynews",
     broker=settings.redis_url,
-    include=["app.tasks.ingest_tasks", "app.tasks.enrich_tasks"],
+    include=["app.tasks.ingest_tasks", "app.tasks.enrich_tasks", "app.tasks.embed_tasks"],
 )
 
 celery.conf.update(
@@ -27,6 +27,11 @@ celery.conf.beat_schedule = {
     # articles parked by the daily budget breaker.
     "enrich-pending": {
         "task": "app.tasks.enrich_tasks.enrich_pending",
+        "schedule": 600,
+    },
+    # Batched embedding of enriched content for semantic search.
+    "embed-pending": {
+        "task": "app.tasks.embed_tasks.embed_pending",
         "schedule": 600,
     },
 }

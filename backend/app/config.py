@@ -24,6 +24,15 @@ class Settings(BaseSettings):
     enrich_batch_size: int = 50  # per beat sweep
     daily_budget_usd: float = 1.0  # circuit breaker on LLM spend
 
+    # Embeddings / semantic search (Voyage AI)
+    voyage_api_key: str | None = None
+    embed_model: str = "voyage-3.5-lite"
+    embed_dim: int = 1024  # must match the vector column in migration 0003
+    embed_batch_size: int = 64
+
+    # API
+    cors_origins: list[str] = ["*"]
+
 
 @lru_cache
 def get_settings() -> Settings:
